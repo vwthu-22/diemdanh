@@ -604,8 +604,8 @@ export default function DashboardPage() {
                     title={`Copy báo cáo danh sách sinh viên vắng (có phép & không phép) ca ${SESSION_NAMES_VI[sess]}`}
                   >
                     {isCopied
-                      ? `✓ Đã copy DS vắng ${SESSION_NAMES_VI[sess]}`
-                      : `📋 Copy DS vắng ${SESSION_NAMES_VI[sess]}`}
+                      ? `Đã copy`
+                      : `Copy danh sách vắng ca ${SESSION_NAMES_VI[sess]}`}
                   </button>
                 );
               })}
