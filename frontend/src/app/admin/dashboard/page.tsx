@@ -2,8 +2,14 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import api from '@/lib/api';
 import { DailyAttendanceRow, AttendanceStatus, AttendanceSession, Settings, AttendanceRecord } from '@/types';
-import { getTimetableScheduleForWeek } from '@/data/schedule';
+import { getTimetableScheduleForWeek, getLessonsForDateAndSession } from '@/data/schedule';
 import styles from './dashboard.module.css';
+
+const SESSION_NAMES_VI: Record<AttendanceSession, string> = {
+  morning: 'Sáng',
+  afternoon: 'Chiều',
+  evening: 'Tối',
+};
 
 const STATUS_LABELS: Record<string, string> = {
   present: 'Có mặt',
@@ -194,10 +200,19 @@ export default function DashboardPage() {
   };
 
   const [viewSession, setViewSession] = useState<'all' | 'morning' | 'afternoon' | 'evening'>('all');
+  const [copiedSession, setCopiedSession] = useState<AttendanceSession | null>(null);
+  const [copyToastText, setCopyToastText] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Compute time snapshot once per render, not per-row (avoids 64x Date object creation)
+  // Refresh clock every 30s so gate-closing state updates automatically
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Compute time snapshot from live clock
   const timeSnapshot = useMemo(() => {
-    const now = new Date();
+    const now = new Date(nowMs);
     const currentToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(now);
     const currentTime = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Asia/Ho_Chi_Minh',
@@ -206,7 +221,7 @@ export default function DashboardPage() {
       hour12: false,
     }).format(now);
     return { currentToday, currentTime };
-  }, []);
+  }, [nowMs]);
 
   const isSessionClosed = useCallback((session: 'morning' | 'afternoon' | 'evening') => {
     const { currentToday, currentTime } = timeSnapshot;
@@ -406,6 +421,96 @@ export default function DashboardPage() {
   const [ty, tm, td] = date.split('-');
   const formattedDate = `${td}/${tm}/${ty}`;
 
+  const copyableSessions = useMemo((): AttendanceSession[] => {
+    const candidates: AttendanceSession[] =
+      viewSession === 'all' ? ['morning', 'afternoon', 'evening'] : [viewSession];
+    return candidates.filter((sess) => {
+      if (!isSessionClosed(sess)) return false;
+      if (isSessionScheduled(sess)) return true;
+      return rows.some((r) => {
+        const rec = sess === 'morning' ? r.morning : sess === 'afternoon' ? r.afternoon : r.evening;
+        return !!rec;
+      });
+    });
+  }, [viewSession, isSessionClosed, isSessionScheduled, rows]);
+
+  const buildAbsentReportText = useCallback((session: AttendanceSession): string => {
+    const shortDate = `${Number(td)}/${Number(tm)}/${ty.slice(-2)}`;
+    const lessons = getLessonsForDateAndSession(date, session);
+    const subjects = Array.from(new Set(lessons.map((l) => l.subject).filter(Boolean)));
+    const teachers = Array.from(new Set(lessons.map((l) => l.teacher).filter(Boolean)));
+    const classGroup = lessons[0]?.classGroup || 'CQP22';
+
+    const excusedList: string[] = [];
+    const absentList: string[] = [];
+
+    rows.forEach((row) => {
+      const rec = session === 'morning' ? row.morning : session === 'afternoon' ? row.afternoon : row.evening;
+      const eff = getEffectiveSessionStatus(rec, session, row.student);
+      if (eff === 'excused') {
+        excusedList.push(`${row.student.name} (có phép)`);
+      } else if (eff === 'absent') {
+        absentList.push(row.student.name);
+      }
+    });
+
+    const totalAbsent = excusedList.length + absentList.length;
+    const lines: string[] = [
+      `${SESSION_NAMES_VI[session]} ${shortDate}`,
+      ...(subjects.length > 0 ? [`Môn: ${subjects.join(', ')}`] : ['Môn: Điểm danh bổ sung']),
+      `Lớp ${classGroup}`,
+      ...(teachers.length > 0 ? [`Gv: ${teachers.join(', ')}`] : []),
+      `Vắng: ${totalAbsent}`,
+      ...excusedList,
+      ...absentList,
+    ];
+
+    return lines.join('\n');
+  }, [date, td, tm, ty, rows, getEffectiveSessionStatus]);
+
+  const copyToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      textarea.style.top = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopyAbsentReport = async (session: AttendanceSession) => {
+    const text = buildAbsentReportText(session);
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedSession(session);
+      setCopyToastText(text);
+      setTimeout(() => {
+        setCopiedSession((prev) => (prev === session ? null : prev));
+      }, 2500);
+      setTimeout(() => {
+        setCopyToastText((prev) => (prev === text ? null : prev));
+      }, 4500);
+    } else {
+      window.prompt('Không thể tự động copy, hãy bấm Ctrl+C để sao chép:', text);
+    }
+  };
+
   const getInitials = (name: string) => {
     const parts = name.trim().split(' ');
     if (parts.length >= 2) {
@@ -484,12 +589,35 @@ export default function DashboardPage() {
             </button>
           ))}
         </div>
-        <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
-          {viewSession === 'all' ? `Tổng cộng ${stats.total} lượt ca học trong ngày`
-            : viewSession === 'morning' ? 'Thống kê riêng ca Sáng'
-            : viewSession === 'afternoon' ? 'Thống kê riêng ca Chiều'
-            : 'Thống kê riêng ca Tối'}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {copyableSessions.length > 0 && (
+            <div className={styles.copyAbsentWrap}>
+              {copyableSessions.map((sess) => {
+                const isCopied = copiedSession === sess;
+                return (
+                  <button
+                    key={sess}
+                    type="button"
+                    id={`btn-copy-absent-${sess}`}
+                    className={`${styles.copyAbsentBtn} ${isCopied ? styles.copyAbsentBtnCopied : ''}`}
+                    onClick={() => handleCopyAbsentReport(sess)}
+                    title={`Copy báo cáo danh sách sinh viên vắng (có phép & không phép) ca ${SESSION_NAMES_VI[sess]}`}
+                  >
+                    {isCopied
+                      ? `✓ Đã copy DS vắng ${SESSION_NAMES_VI[sess]}`
+                      : `📋 Copy DS vắng ${SESSION_NAMES_VI[sess]}`}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
+            {viewSession === 'all' ? `Tổng cộng ${stats.total} lượt ca học trong ngày`
+              : viewSession === 'morning' ? 'Thống kê riêng ca Sáng'
+              : viewSession === 'afternoon' ? 'Thống kê riêng ca Chiều'
+              : 'Thống kê riêng ca Tối'}
+          </span>
+        </div>
       </div>
 
       {/* KPI Stats Cards */}
@@ -1539,6 +1667,13 @@ export default function DashboardPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {copyToastText && (
+        <div className={styles.copyToast} role="status">
+          <div className={styles.copyToastTitle}>✓ Đã copy danh sách vắng vào Clipboard</div>
+          <pre className={styles.copyToastPreview}>{copyToastText}</pre>
         </div>
       )}
     </div>
