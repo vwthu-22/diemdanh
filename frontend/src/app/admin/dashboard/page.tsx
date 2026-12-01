@@ -463,6 +463,7 @@ export default function DashboardPage() {
       `Vắng: ${totalAbsent}`,
       ...excusedList,
       ...absentList,
+      'GV vào lớp: ',
     ];
 
     return lines.join('\n');
