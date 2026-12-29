@@ -1004,7 +1004,7 @@ export default function SettingsPage() {
                               }}
                               title={`${subjectName}${room ? ` (P.${room})` : ''}${note ? ` — ${note}` : ''}`}
                             >
-                              📖 {subjectName}
+                               {subjectName}
                             </div>
                           )}
 
@@ -1032,7 +1032,7 @@ export default function SettingsPage() {
                               }}
                               title="Nhập hoặc sửa Tên môn học, Hình thức (Học bù / Đổi lịch), Phòng học"
                             >
-                              {active ? '✏️ Sửa môn / phòng' : '+ Thêm lịch học'}
+                              {active ? 'Sửa môn / phòng' : '+ Thêm lịch học'}
                             </button>
                           )}
                         </div>
