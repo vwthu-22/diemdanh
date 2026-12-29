@@ -238,7 +238,76 @@ export default function StudentPage() {
   const dayNames = ['Chủ nhật','Thứ hai','Thứ ba','Thứ tư','Thứ năm','Thứ sáu','Thứ bảy'];
   const dayName = dayNames[new Date(todayStr).getDay()];
 
-  const todayLessons = useMemo(() => getLessonsByDate(todayStr), [todayStr]);
+  const todayLessons = useMemo(() => {
+    type TodayLessonItem = {
+      id: string;
+      session: AttendanceSession;
+      sessionLabel: string;
+      subject: string;
+      room: string;
+      teacher: string;
+      periods: string;
+      accentColor?: string;
+      note?: string;
+    };
+
+    const tkbLessons = getLessonsByDate(todayStr);
+    if (!sessionStatus) {
+      return tkbLessons.map((l): TodayLessonItem => ({
+        id: l.id,
+        session: l.session,
+        sessionLabel: l.sessionLabel,
+        subject: l.subject,
+        room: l.room,
+        teacher: l.teacher,
+        periods: l.periods,
+        accentColor: l.accentColor,
+      }));
+    }
+
+    const merged: TodayLessonItem[] = [];
+
+    const sessionList: AttendanceSession[] = ['morning', 'afternoon', 'evening'];
+    for (const sess of sessionList) {
+      const sInfo = sessionStatus.sessions.find((s) => s.session === sess);
+      const custom = sInfo?.customLesson;
+      const tkb = tkbLessons.filter((l) => l.session === sess);
+
+      if (sInfo && sInfo.isScheduled === false) {
+        // Admin đã tắt buổi này thành Nghỉ
+        continue;
+      }
+
+      if (custom?.subject) {
+        merged.push({
+          id: `custom-${todayStr}-${sess}`,
+          session: sess,
+          sessionLabel: sess === 'morning' ? 'Sáng' : sess === 'afternoon' ? 'Chiều' : 'Tối',
+          subject: custom.subject,
+          room: custom.room || tkb[0]?.room || '',
+          teacher: custom.teacher || tkb[0]?.teacher || '',
+          periods: custom.periods || tkb[0]?.periods || '',
+          accentColor: '#3b82f6',
+          note: custom.note,
+        });
+      } else {
+        for (const l of tkb) {
+          merged.push({
+            id: l.id,
+            session: l.session,
+            sessionLabel: l.sessionLabel,
+            subject: l.subject,
+            room: l.room,
+            teacher: l.teacher,
+            periods: l.periods,
+            accentColor: l.accentColor,
+          });
+        }
+      }
+    }
+
+    return merged;
+  }, [todayStr, sessionStatus]);
 
   const getRecordForSession = (session: AttendanceSession) =>
     myRecords.find((r) => r.session === session) || null;
@@ -309,9 +378,23 @@ export default function StudentPage() {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#f8fafc', lineHeight: 1.35 }}>
                       {l.subject}
+                      {l.note && (
+                        <span style={{
+                          marginLeft: 8,
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          color: '#fbbf24',
+                          background: 'rgba(245, 158, 11, 0.14)',
+                          border: '1px solid rgba(245, 158, 11, 0.3)',
+                          padding: '1px 7px',
+                          borderRadius: 6,
+                        }}>
+                          {l.note}
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: '0.76rem', color: '#94a3b8', marginTop: 3 }}>
-                      Phòng {l.room} • GV: {l.teacher}
+                      {l.room ? `Phòng ${l.room}` : 'Phòng: Chưa rõ'}{l.teacher ? ` • GV: ${l.teacher}` : ''}
                     </div>
                   </div>
                   <span
@@ -327,7 +410,7 @@ export default function StudentPage() {
                       flexShrink: 0,
                     }}
                   >
-                    {l.sessionLabel} • Tiết {l.periods}
+                    {l.sessionLabel}{l.periods ? ` • Tiết ${l.periods}` : ''}
                   </span>
                 </div>
               ))}
@@ -503,14 +586,33 @@ export default function StudentPage() {
                             letterSpacing: '0.04em',
                           }}
                         >
-                          Ca {lesson.sessionLabel} • Tiết {lesson.periods} • P.{lesson.room}
+                          Ca {lesson.sessionLabel}
+                          {lesson.periods ? ` • Tiết ${lesson.periods}` : ''}
+                          {lesson.room ? ` • P.${lesson.room}` : ''}
                         </div>
                         <div className={styles.sessionLabel} style={{ fontSize: '1.1rem', marginTop: 2 }}>
                           {lesson.subject}
                         </div>
-                        <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 2 }}>
-                          Giảng viên: {lesson.teacher}
-                        </div>
+                        {lesson.note && (
+                          <div style={{
+                            display: 'inline-block',
+                            marginTop: 4,
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            color: '#fbbf24',
+                            background: 'rgba(245, 158, 11, 0.14)',
+                            border: '1px solid rgba(245, 158, 11, 0.3)',
+                            padding: '2px 8px',
+                            borderRadius: 6,
+                          }}>
+                            {lesson.note}
+                          </div>
+                        )}
+                        {lesson.teacher && (
+                          <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 2 }}>
+                            Giảng viên: {lesson.teacher}
+                          </div>
+                        )}
                       </div>
                       <div
                         className={`${styles.sessionTimeBadge} ${
@@ -634,10 +736,10 @@ export default function StudentPage() {
                 })
             )}
 
-            {/* Extra: Ca Tối nếu được xếp lịch sự kiện riêng */}
+            {/* Extra: Ca Tối nếu được xếp lịch sự kiện riêng mà chưa có môn học */}
             {todayLessons.length > 0 &&
               sessionStatus.sessions
-                .filter((s) => s.session === 'evening' && s.isScheduled)
+                .filter((s) => s.session === 'evening' && s.isScheduled && !todayLessons.some((l) => l.session === 'evening'))
                 .map((session) => {
                   const record = getRecordForSession(session.session);
                   const statusInfo = record ? STATUS_MAP[record.status] : null;

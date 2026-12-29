@@ -1,12 +1,108 @@
 'use client';
 import { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
-import { SCHEDULE_DATA, WEEKS_LIST, ScheduleLesson, getLessonsByDate } from '@/data/schedule';
+import api from '@/lib/api';
+import { Settings } from '@/types';
+import { SCHEDULE_DATA, WEEKS_LIST, ScheduleLesson, getMondayOfWeek } from '@/data/schedule';
 import styles from './schedule.module.css';
+
+interface DisplayScheduleLesson extends ScheduleLesson {
+  customNote?: string;
+}
 
 export default function SchedulePage() {
   const todayStr = useMemo(() => new Date().toLocaleDateString('en-CA'), []);
-  const todayLessons = useMemo(() => getLessonsByDate(todayStr), [todayStr]);
+  const [settings, setSettings] = useState<Settings | null>(null);
+
+  useEffect(() => {
+    api.get<Settings>('/settings').then((r) => setSettings(r.data)).catch(() => {});
+  }, []);
+
+  const mergedScheduleData: DisplayScheduleLesson[] = useMemo(() => {
+    const weeklyOverrides = settings?.weeklySchedules || {};
+    const customLessons = settings?.customLessons || {};
+
+    // Start with base TKB lessons, filtering out sessions turned OFF by admin and applying any customLesson overrides
+    const result: DisplayScheduleLesson[] = [];
+    const seenKey = new Set<string>();
+
+    for (const lesson of SCHEDULE_DATA) {
+      const monday = getMondayOfWeek(lesson.date);
+      const weekSched = weeklyOverrides[monday];
+      const [y, m, d] = lesson.date.split('-').map(Number);
+      const jsDow = String(new Date(Date.UTC(y, m - 1, d)).getUTCDay());
+      if (weekSched && !(weekSched[jsDow]?.includes(lesson.session) ?? false)) {
+        continue; // Admin marked this session as Nghỉ
+      }
+
+      const key = `${lesson.date}_${lesson.session}`;
+      seenKey.add(key);
+      const custom = customLessons[key];
+      if (custom?.subject) {
+        result.push({
+          ...lesson,
+          subject: custom.subject,
+          room: custom.room || lesson.room,
+          teacher: custom.teacher || lesson.teacher,
+          periods: custom.periods || lesson.periods,
+          customNote: custom.note,
+        });
+      } else {
+        result.push(lesson);
+      }
+    }
+
+    // Add newly scheduled custom lessons on days that had no TKB entry
+    const dayLabels = ['Chủ Nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+    for (const [key, custom] of Object.entries(customLessons)) {
+      if (seenKey.has(key) || !custom?.subject) continue;
+      const [dateStr, sess] = key.split('_') as [string, 'morning' | 'afternoon' | 'evening'];
+      if (!dateStr || !sess) continue;
+
+      const monday = getMondayOfWeek(dateStr);
+      const weekInfo = WEEKS_LIST.find((w) => w.from === monday);
+      if (!weekInfo) continue;
+
+      const [y, m, d] = dateStr.split('-').map(Number);
+      const jsDowNum = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+      const jsDow = String(jsDowNum);
+      const weekSched = weeklyOverrides[monday];
+      // Only display if the week override actually enables this session (or if no week override, skip unless enabled)
+      if (!weekSched || !(weekSched[jsDow]?.includes(sess) ?? false)) continue;
+
+      const dayOfWeek = jsDowNum === 0 ? 8 : jsDowNum + 1;
+      result.push({
+        id: `custom-${key}`,
+        week: weekInfo.week,
+        dayOfWeek,
+        dayLabel: dayLabels[jsDowNum] || '',
+        date: dateStr,
+        dateDisplay: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`,
+        classGroup: 'CQP22',
+        subject: custom.subject,
+        credits: 0,
+        totalPeriods: 0,
+        format: custom.note || 'Bổ sung',
+        room: custom.room || '—',
+        periods: custom.periods || '—',
+        session: sess === 'afternoon' ? 'afternoon' : 'morning',
+        sessionLabel: sess === 'morning' ? 'Sáng' : sess === 'afternoon' ? 'Chiều' : 'Tối',
+        periodCount: 0,
+        teacher: custom.teacher || '—',
+        badgeColor: '#3b82f6',
+        accentColor: '#2563eb',
+        icon: '📅',
+        customNote: custom.note,
+      });
+    }
+
+    return result;
+  }, [settings]);
+
+  const todayLessons = useMemo(
+    () => mergedScheduleData.filter((l) => l.date === todayStr),
+    [mergedScheduleData, todayStr],
+  );
 
   // Xác định tuần hiện tại dựa trên ngày hôm nay (mặc định Tuần 5)
   const currentWeekNumber = useMemo(() => {
@@ -32,7 +128,7 @@ export default function SchedulePage() {
 
   // Lessons đã lọc theo search query & week
   const filteredLessons = useMemo(() => {
-    return SCHEDULE_DATA.filter((lesson) => {
+    return mergedScheduleData.filter((lesson) => {
       const matchWeek = selectedWeek === 'all' || lesson.week === selectedWeek;
       const matchDay = selectedDay === 'all' || lesson.dayOfWeek === selectedDay;
       const matchSearch =
@@ -42,7 +138,7 @@ export default function SchedulePage() {
         lesson.room.toLowerCase().includes(searchQuery.toLowerCase());
       return matchWeek && matchDay && matchSearch;
     });
-  }, [selectedWeek, selectedDay, searchQuery]);
+  }, [mergedScheduleData, selectedWeek, selectedDay, searchQuery]);
 
   // Navigation chuyển nhanh giữa các tuần
   const handlePrevWeek = () => {
@@ -63,7 +159,7 @@ export default function SchedulePage() {
 
   // Lấy các ngày trong tuần (Thứ 2 - Thứ 6 hoặc Thứ 7 nếu có lịch)
   const getDaysForWeek = (weekNum: number) => {
-    const hasSat = SCHEDULE_DATA.some((l) => l.week === weekNum && l.dayOfWeek === 7);
+    const hasSat = mergedScheduleData.some((l) => l.week === weekNum && l.dayOfWeek === 7);
     const base = [
       { num: 2, label: 'Thứ 2', short: 'T2' },
       { num: 3, label: 'Thứ 3', short: 'T3' },
@@ -82,7 +178,7 @@ export default function SchedulePage() {
 
   // Group lessons theo tuần và thứ
   const getWeekDayLessons = (weekNum: number, dayOfWeek: number) => {
-    return SCHEDULE_DATA.filter(
+    return mergedScheduleData.filter(
       (l) =>
         l.week === weekNum &&
         l.dayOfWeek === dayOfWeek &&
@@ -95,7 +191,7 @@ export default function SchedulePage() {
 
   // Lấy ngày tháng thực tế của từng ngày trong tuần
   const getWeekDayDate = (weekNum: number, dayOfWeek: number) => {
-    const lesson = SCHEDULE_DATA.find((l) => l.week === weekNum && l.dayOfWeek === dayOfWeek);
+    const lesson = mergedScheduleData.find((l) => l.week === weekNum && l.dayOfWeek === dayOfWeek);
     if (lesson) return { dateStr: lesson.date, display: lesson.dateDisplay };
 
     const weekInfo = WEEKS_LIST.find((w) => w.week === weekNum);
@@ -301,7 +397,7 @@ export default function SchedulePage() {
           {displayWeeks.map((weekNum) => {
             const weekInfo = WEEKS_LIST.find((w) => w.week === weekNum);
             const weekDays = getDaysForWeek(weekNum);
-            const totalWeekLessons = SCHEDULE_DATA.filter((l) => l.week === weekNum).length;
+            const totalWeekLessons = mergedScheduleData.filter((l) => l.week === weekNum).length;
 
             return (
               <div key={weekNum} className={styles.weekSection}>

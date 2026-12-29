@@ -26,6 +26,14 @@ export interface AttendanceRecord {
   student?: Student;
 }
 
+export interface CustomLessonInfo {
+  subject: string;
+  room?: string;
+  teacher?: string;
+  periods?: string;
+  note?: string; // VD: "Học bù", "Đổi lịch từ ngày 29/12/2026"
+}
+
 export interface SessionInfo {
   session: AttendanceSession;
   label: string;
@@ -36,6 +44,7 @@ export interface SessionInfo {
   start: string;
   onTimeEnd: string;
   lateEnd: string;
+  customLesson?: CustomLessonInfo | null;
 }
 
 export interface SessionStatusResponse {
@@ -67,6 +76,7 @@ export interface Settings {
   eveningLateEnd?: string;
   schedule?: Record<string, string[]>;
   weeklySchedules?: Record<string, Record<string, string[]>>;
+  customLessons?: Record<string, CustomLessonInfo>;
   startDate?: string;
 }
 

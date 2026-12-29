@@ -2,9 +2,27 @@
 import { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import api from '@/lib/api';
-import { Settings } from '@/types';
-import { WEEKS_LIST, getTimetableScheduleForWeek, getLessonsForDateAndSession } from '@/data/schedule';
+import { Settings, CustomLessonInfo } from '@/types';
+import { WEEKS_LIST, getTimetableScheduleForWeek, getLessonsForDateAndSession, getLessonsByDate, SUBJECT_CATALOG } from '@/data/schedule';
 import styles from './settings.module.css';
+
+interface LessonModalState {
+  dayKey: string;
+  dayLabel: string;
+  dateStr: string;
+  session: 'morning' | 'afternoon' | 'evening';
+  wasActive: boolean;
+  hasTimetableLesson: boolean;
+}
+
+const SESSION_VI: Record<'morning' | 'afternoon' | 'evening', string> = {
+  morning: 'Sáng',
+  afternoon: 'Chiều',
+  evening: 'Tối',
+};
+
+const UNIQUE_ROOMS = Array.from(new Set(SUBJECT_CATALOG.map((s) => s.room).concat(['801A1', '802A1', '803A1', '807A1', '808A1'])));
+const UNIQUE_TEACHERS = Array.from(new Set(SUBJECT_CATALOG.map((s) => s.teacher)));
 
 const DAYS = [
   { key: '1', label: 'Thứ 2', offset: 0 },
@@ -49,6 +67,18 @@ export default function SettingsPage() {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  // Modal State for make-up / rescheduled lesson info
+  const [lessonModal, setLessonModal] = useState<LessonModalState | null>(null);
+  const [lessonSubject, setLessonSubject] = useState('');
+  const [lessonRoom, setLessonRoom] = useState('');
+  const [lessonTeacher, setLessonTeacher] = useState('');
+  const [lessonPeriods, setLessonPeriods] = useState('');
+  const [lessonType, setLessonType] = useState<'makeup' | 'swap' | 'other'>('makeup');
+  const [lessonRefDate, setLessonRefDate] = useState('');
+  const [lessonNote, setLessonNote] = useState('');
+  const [modalSaving, setModalSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   useEffect(() => {
     api.get<Settings>('/settings').then((r) => {
@@ -241,12 +271,19 @@ export default function SettingsPage() {
 
   const resetCurrentWeekSchedule = () => {
     if (selectedWeek === 'default') return;
+    const weekDates = new Set(DAYS.map((d) => addDaysToDate(selectedWeek, d.offset)));
     setForm((prev) => {
       const nextWeekly = { ...(prev.weeklySchedules || {}) };
       delete nextWeekly[selectedWeek];
+      const nextCustom = { ...(prev.customLessons || {}) };
+      Object.keys(nextCustom).forEach((k) => {
+        const dStr = k.split('_')[0];
+        if (weekDates.has(dStr)) delete nextCustom[k];
+      });
       return {
         ...prev,
         weeklySchedules: nextWeekly,
+        customLessons: nextCustom,
       };
     });
     setMessage({ text: 'Đã đặt lại tuần này về chuẩn Thời khóa biểu gốc!', type: 'success' });
@@ -260,9 +297,229 @@ export default function SettingsPage() {
     setForm((prev) => ({
       ...prev,
       weeklySchedules: {},
+      customLessons: {},
     }));
     setMessage({ text: 'Đã khôi phục toàn bộ các tuần về chuẩn Thời khóa biểu gốc!', type: 'success' });
     setTimeout(() => setMessage(null), 3000);
+  };
+
+  const formatVNDate = (iso: string) => {
+    const parts = iso.split('-');
+    return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : iso;
+  };
+
+  const openLessonModal = (
+    dayKey: string,
+    dayLabel: string,
+    dateStr: string,
+    session: 'morning' | 'afternoon' | 'evening',
+    wasActive: boolean,
+    hasTimetableLesson: boolean,
+  ) => {
+    const key = `${dateStr}_${session}`;
+    const existing = form.customLessons?.[key];
+    const tkbLessons = getLessonsForDateAndSession(dateStr, session);
+    const initialNote = existing?.note ?? (hasTimetableLesson ? '' : 'Học bù');
+
+    setLessonSubject(existing?.subject || tkbLessons[0]?.subject || '');
+    setLessonRoom(existing?.room || tkbLessons[0]?.room || '');
+    setLessonTeacher(existing?.teacher || tkbLessons[0]?.teacher || '');
+    setLessonPeriods(existing?.periods || tkbLessons[0]?.periods || '');
+    setLessonNote(initialNote);
+    setLessonRefDate('');
+    if (initialNote.toLowerCase().includes('đổi lịch')) {
+      setLessonType('swap');
+    } else if (initialNote.toLowerCase().includes('học bù') || !hasTimetableLesson) {
+      setLessonType('makeup');
+    } else {
+      setLessonType('other');
+    }
+    setModalError(null);
+    setLessonModal({ dayKey, dayLabel, dateStr, session, wasActive, hasTimetableLesson });
+  };
+
+  const handleCellClick = (
+    dayKey: string,
+    dayLabel: string,
+    dayDate: string | null,
+    session: 'morning' | 'afternoon' | 'evening',
+    active: boolean,
+    hasTimetableLesson: boolean,
+  ) => {
+    if (selectedWeek === 'default' || !dayDate) {
+      toggleSchedule(dayKey, session);
+      return;
+    }
+    const customLesson = form.customLessons?.[`${dayDate}_${session}`];
+    if (!active && !hasTimetableLesson && !customLesson) {
+      // Bật buổi nghỉ thành Học -> mở form điền Tên môn, Hình thức (Học bù/Đổi lịch), Phòng học
+      openLessonModal(dayKey, dayLabel, dayDate, session, false, false);
+      return;
+    }
+    toggleSchedule(dayKey, session);
+  };
+
+  const persistFormUpdate = async (
+    nextWeeklySchedules: Record<string, Record<string, string[]>>,
+    nextCustomLessons: Record<string, CustomLessonInfo>,
+    successMsg: string,
+  ) => {
+    const nextForm: Partial<Settings> = {
+      ...form,
+      weeklySchedules: nextWeeklySchedules,
+      customLessons: nextCustomLessons,
+    };
+    setForm(nextForm);
+
+    const token = localStorage.getItem('admin_token');
+    if (!token) {
+      setMessage({ text: successMsg + ' (Nhớ nhấn "Lưu tất cả cài đặt" để lưu vào máy chủ)', type: 'success' });
+      setTimeout(() => setMessage(null), 4000);
+      return;
+    }
+
+    setModalSaving(true);
+    try {
+      const payload = {
+        ...nextForm,
+        radiusMeters: Math.max(0, Math.min(200, Number(nextForm.radiusMeters ?? 100))),
+        startDate: nextForm.startDate || '2026-09-15',
+        eveningStart: nextForm.eveningStart || '18:00',
+        eveningOnTimeEnd: nextForm.eveningOnTimeEnd || '18:15',
+        eveningLateEnd: nextForm.eveningLateEnd || '18:45',
+      };
+      const res = await api.patch<Settings>('/settings', payload);
+      if (res.data) {
+        setSettings(res.data);
+        setForm(res.data);
+      }
+      setMessage({ text: successMsg, type: 'success' });
+      setTimeout(() => setMessage(null), 4000);
+    } catch {
+      setMessage({ text: 'Đã cập nhật tạm thời, hãy nhấn "Lưu tất cả cài đặt" để đồng bộ!', type: 'error' });
+    } finally {
+      setModalSaving(false);
+    }
+  };
+
+  const handleSaveLessonModal = async () => {
+    if (!lessonModal) return;
+    if (!lessonSubject.trim()) {
+      setModalError('Vui lòng nhập hoặc chọn Tên môn học!');
+      return;
+    }
+
+    const { dayKey, dateStr, session } = lessonModal;
+    const key = `${dateStr}_${session}`;
+
+    const currentSessions = activeSchedule[dayKey] || [];
+    const updatedSessions = currentSessions.includes(session)
+      ? currentSessions
+      : [...currentSessions, session];
+
+    const nextWeeklySchedules = {
+      ...(form.weeklySchedules || {}),
+      [selectedWeek]: {
+        ...activeSchedule,
+        [dayKey]: updatedSessions,
+      },
+    };
+
+    const lessonData: CustomLessonInfo = {
+      subject: lessonSubject.trim(),
+      ...(lessonRoom.trim() ? { room: lessonRoom.trim() } : {}),
+      ...(lessonTeacher.trim() ? { teacher: lessonTeacher.trim() } : {}),
+      ...(lessonPeriods.trim() ? { periods: lessonPeriods.trim() } : {}),
+      ...(lessonNote.trim() ? { note: lessonNote.trim() } : {}),
+    };
+
+    const nextCustomLessons = {
+      ...(form.customLessons || {}),
+      [key]: lessonData,
+    };
+
+    setLessonModal(null);
+    await persistFormUpdate(
+      nextWeeklySchedules,
+      nextCustomLessons,
+      `Đã lưu buổi học "${lessonData.subject}" (${formatVNDate(dateStr)})!`,
+    );
+  };
+
+  const handleTurnOffFromModal = async () => {
+    if (!lessonModal) return;
+    const { dayKey, dateStr, session } = lessonModal;
+    const currentSessions = activeSchedule[dayKey] || [];
+    const updatedSessions = currentSessions.filter((s) => s !== session);
+
+    const nextWeeklySchedules = {
+      ...(form.weeklySchedules || {}),
+      [selectedWeek]: {
+        ...activeSchedule,
+        [dayKey]: updatedSessions,
+      },
+    };
+
+    setLessonModal(null);
+    await persistFormUpdate(
+      nextWeeklySchedules,
+      form.customLessons || {},
+      `Đã chuyển ca ${SESSION_VI[session]} ngày ${formatVNDate(dateStr)} sang Nghỉ!`,
+    );
+  };
+
+  const handleResetSlotToTimetable = async () => {
+    if (!lessonModal) return;
+    const { dateStr, session } = lessonModal;
+    const nextCustom = { ...(form.customLessons || {}) };
+    delete nextCustom[`${dateStr}_${session}`];
+    setLessonModal(null);
+    await persistFormUpdate(
+      form.weeklySchedules || {},
+      nextCustom,
+      `Đã khôi phục thông tin ca ${SESSION_VI[session]} ngày ${formatVNDate(dateStr)} theo TKB gốc!`,
+    );
+  };
+
+  const applySubjectPreset = (subjectName: string) => {
+    setLessonSubject(subjectName);
+    setModalError(null);
+    const found = SUBJECT_CATALOG.find((s) => s.subject === subjectName);
+    if (found) {
+      setLessonTeacher(found.teacher);
+      if (!lessonRoom.trim()) setLessonRoom(found.room);
+      if (!lessonPeriods.trim()) setLessonPeriods(found.periods);
+    }
+  };
+
+  const handleLessonTypeChange = (type: 'makeup' | 'swap' | 'other') => {
+    setLessonType(type);
+    if (type === 'makeup') {
+      setLessonNote(lessonRefDate ? `Học bù ngày ${formatVNDate(lessonRefDate)}` : 'Học bù');
+    } else if (type === 'swap') {
+      setLessonNote(lessonRefDate ? `Đổi lịch với ngày ${formatVNDate(lessonRefDate)}` : 'Đổi lịch');
+    } else {
+      setLessonNote('');
+    }
+  };
+
+  const handleRefDateChange = (isoDate: string) => {
+    setLessonRefDate(isoDate);
+    if (!isoDate) return;
+    const vn = formatVNDate(isoDate);
+    if (lessonType === 'swap') {
+      setLessonNote(`Đổi lịch với ngày ${vn}`);
+    } else if (lessonType === 'makeup') {
+      setLessonNote(`Học bù ngày ${vn}`);
+    }
+    const refLessons = getLessonsByDate(isoDate);
+    if (refLessons.length > 0 && !lessonSubject.trim()) {
+      const picked = refLessons[0];
+      setLessonSubject(picked.subject);
+      setLessonTeacher(picked.teacher);
+      setLessonRoom(picked.room);
+      setLessonPeriods(picked.periods);
+    }
   };
 
   const copyCredentials = () => {
@@ -690,157 +947,100 @@ export default function SettingsPage() {
               </tr>
             </thead>
             <tbody>
-              {/* Morning Row */}
-              <tr>
-                <td style={{ fontWeight: 700, textAlign: 'left', color: 'var(--color-text-primary)' }}>
-                  Buổi Sáng
-                </td>
-                {DAYS.map((d) => {
-                  const active = activeSchedule[d.key]?.includes('morning') ?? false;
-                  const dayDate = selectedWeek !== 'default' ? addDaysToDate(selectedWeek, d.offset) : null;
-                  const lessons = dayDate ? getLessonsForDateAndSession(dayDate, 'morning') : [];
-                  const subjectName = lessons[0]?.subject;
-                  const room = lessons[0]?.room;
+              {(['morning', 'afternoon', 'evening'] as const).map((session) => (
+                <tr key={session}>
+                  <td style={{ fontWeight: 700, textAlign: 'left', color: 'var(--color-text-primary)' }}>
+                    Buổi {SESSION_VI[session]}
+                  </td>
+                  {DAYS.map((d) => {
+                    const active = activeSchedule[d.key]?.includes(session) ?? false;
+                    const dayDate = selectedWeek !== 'default' ? addDaysToDate(selectedWeek, d.offset) : null;
+                    const lessons = dayDate ? getLessonsForDateAndSession(dayDate, session) : [];
+                    const customLesson = dayDate ? form.customLessons?.[`${dayDate}_${session}`] : undefined;
+                    const subjectName = customLesson?.subject || lessons[0]?.subject;
+                    const room = customLesson?.room || lessons[0]?.room;
+                    const note = customLesson?.note;
 
-                  return (
-                    <td
-                      key={`morning-${d.key}`}
-                      className={styles.scheduleCell}
-                      onClick={() => toggleSchedule(d.key, 'morning')}
-                    >
-                      <div className={`${styles.scheduleToggleCard} ${active ? styles.toggleActive : styles.toggleInactive}`}>
-                        <div className={styles.toggleTitle}>{active ? 'Học' : 'Nghỉ'}</div>
-                        {subjectName && (
-                          <div
-                            style={{
-                              fontSize: '0.72rem',
-                              fontWeight: 600,
-                              color: active ? 'inherit' : 'var(--color-text-muted)',
-                              textAlign: 'center',
-                              maxWidth: 105,
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              marginTop: 2,
-                            }}
-                            title={`${subjectName} ${room ? `(P.${room})` : ''}`}
-                          >
-                            📖 {subjectName}
+                    let subText = 'Bỏ qua (không vắng)';
+                    if (active) {
+                      if (customLesson) {
+                        subText = note || 'Đã cấu hình';
+                      } else if (lessons.length > 0) {
+                        subText = 'Điểm danh (TKB)';
+                      } else if (session === 'evening') {
+                        subText = 'Có điểm danh';
+                      } else {
+                        subText = 'Chưa nhập môn • Nhấn sửa';
+                      }
+                    } else if (lessons.length > 0) {
+                      subText = 'Bỏ qua (Tắt điểm danh)';
+                    }
+
+                    return (
+                      <td
+                        key={`${session}-${d.key}`}
+                        className={styles.scheduleCell}
+                        onClick={() =>
+                          handleCellClick(d.key, d.label, dayDate, session, active, lessons.length > 0)
+                        }
+                      >
+                        <div className={`${styles.scheduleToggleCard} ${active ? styles.toggleActive : styles.toggleInactive}`}>
+                          <div className={styles.toggleTitle}>
+                            {active ? (session === 'evening' && !subjectName ? 'Học / Sự kiện' : 'Học') : 'Nghỉ'}
                           </div>
-                        )}
-                        <div className={styles.toggleSub}>
-                          {active
-                            ? lessons.length > 0
-                              ? 'Điểm danh (TKB)'
-                              : 'Điểm danh (Bổ sung)'
-                            : lessons.length > 0
-                            ? 'Bỏ qua (Tắt điểm danh)'
-                            : 'Bỏ qua (không vắng)'}
+
+                          {subjectName && (
+                            <div
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 600,
+                                color: active ? 'inherit' : 'var(--color-text-muted)',
+                                textAlign: 'center',
+                                maxWidth: 112,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                marginTop: 2,
+                              }}
+                              title={`${subjectName}${room ? ` (P.${room})` : ''}${note ? ` — ${note}` : ''}`}
+                            >
+                              📖 {subjectName}
+                            </div>
+                          )}
+
+                          {active && room && (
+                            <span className={styles.cellRoomBadge} title={`Phòng ${room}`}>
+                              Phòng {room}
+                            </span>
+                          )}
+
+                          {active && customLesson && note ? (
+                            <span className={styles.cellNoteBadge} title={note}>
+                              {note}
+                            </span>
+                          ) : (
+                            <div className={styles.toggleSub}>{subText}</div>
+                          )}
+
+                          {selectedWeek !== 'default' && dayDate && (
+                            <button
+                              type="button"
+                              className={styles.editLessonBtn}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openLessonModal(d.key, d.label, dayDate, session, active, lessons.length > 0);
+                              }}
+                              title="Nhập hoặc sửa Tên môn học, Hình thức (Học bù / Đổi lịch), Phòng học"
+                            >
+                              {active ? '✏️ Sửa môn / phòng' : '+ Thêm lịch học'}
+                            </button>
+                          )}
                         </div>
-                      </div>
-                    </td>
-                  );
-                })}
-              </tr>
-
-              {/* Afternoon Row */}
-              <tr>
-                <td style={{ fontWeight: 700, textAlign: 'left', color: 'var(--color-text-primary)' }}>
-                  Buổi Chiều
-                </td>
-                {DAYS.map((d) => {
-                  const active = activeSchedule[d.key]?.includes('afternoon') ?? false;
-                  const dayDate = selectedWeek !== 'default' ? addDaysToDate(selectedWeek, d.offset) : null;
-                  const lessons = dayDate ? getLessonsForDateAndSession(dayDate, 'afternoon') : [];
-                  const subjectName = lessons[0]?.subject;
-                  const room = lessons[0]?.room;
-
-                  return (
-                    <td
-                      key={`afternoon-${d.key}`}
-                      className={styles.scheduleCell}
-                      onClick={() => toggleSchedule(d.key, 'afternoon')}
-                    >
-                      <div className={`${styles.scheduleToggleCard} ${active ? styles.toggleActive : styles.toggleInactive}`}>
-                        <div className={styles.toggleTitle}>{active ? 'Học' : 'Nghỉ'}</div>
-                        {subjectName && (
-                          <div
-                            style={{
-                              fontSize: '0.72rem',
-                              fontWeight: 600,
-                              color: active ? 'inherit' : 'var(--color-text-muted)',
-                              textAlign: 'center',
-                              maxWidth: 105,
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              marginTop: 2,
-                            }}
-                            title={`${subjectName} ${room ? `(P.${room})` : ''}`}
-                          >
-                            📖 {subjectName}
-                          </div>
-                        )}
-                        <div className={styles.toggleSub}>
-                          {active
-                            ? lessons.length > 0
-                              ? 'Điểm danh (TKB)'
-                              : 'Điểm danh (Bổ sung)'
-                            : lessons.length > 0
-                            ? 'Bỏ qua (Tắt điểm danh)'
-                            : 'Bỏ qua (không vắng)'}
-                        </div>
-                      </div>
-                    </td>
-                  );
-                })}
-              </tr>
-
-              {/* Evening Row */}
-              <tr>
-                <td style={{ fontWeight: 700, textAlign: 'left', color: 'var(--color-text-primary)' }}>
-                  Buổi Tối
-                </td>
-                {DAYS.map((d) => {
-                  const active = activeSchedule[d.key]?.includes('evening') ?? false;
-                  const dayDate = selectedWeek !== 'default' ? addDaysToDate(selectedWeek, d.offset) : null;
-                  const lessons = dayDate ? getLessonsForDateAndSession(dayDate, 'evening') : [];
-                  const subjectName = lessons[0]?.subject;
-
-                  return (
-                    <td
-                      key={`evening-${d.key}`}
-                      className={styles.scheduleCell}
-                      onClick={() => toggleSchedule(d.key, 'evening')}
-                    >
-                      <div className={`${styles.scheduleToggleCard} ${active ? styles.toggleActive : styles.toggleInactive}`}>
-                        <div className={styles.toggleTitle}>{active ? 'Học / Sự kiện' : 'Nghỉ'}</div>
-                        {subjectName && (
-                          <div
-                            style={{
-                              fontSize: '0.72rem',
-                              fontWeight: 600,
-                              color: active ? 'inherit' : 'var(--color-text-muted)',
-                              textAlign: 'center',
-                              maxWidth: 105,
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              marginTop: 2,
-                            }}
-                            title={subjectName}
-                          >
-                            📖 {subjectName}
-                          </div>
-                        )}
-                        <div className={styles.toggleSub}>
-                          {active ? 'Có điểm danh' : 'Bỏ qua (không vắng)'}
-                        </div>
-                      </div>
-                    </td>
-                  );
-                })}
-              </tr>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -899,6 +1099,235 @@ export default function SettingsPage() {
           )}
         </button>
       </div>
+
+      {/* Modal nhập / sửa thông tin buổi học (Học bù / Đổi lịch / Phòng học) */}
+      {lessonModal && (
+        <div className={styles.modalOverlay} onClick={() => setLessonModal(null)}>
+          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.modalHeader}>
+              <div>
+                <h3 className={styles.modalTitle}>Thông tin buổi học</h3>
+                <div className={styles.modalSub}>
+                  {lessonModal.dayLabel} ({formatVNDate(lessonModal.dateStr)}) • Buổi {SESSION_VI[lessonModal.session]}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.modalCloseBtn}
+                onClick={() => setLessonModal(null)}
+              >
+                Đóng
+              </button>
+            </div>
+
+            {modalError && (
+              <div style={{
+                padding: '8px 12px',
+                borderRadius: 8,
+                marginBottom: 12,
+                background: 'var(--color-absent-bg)',
+                border: '1px solid var(--color-absent-border)',
+                color: 'var(--color-absent)',
+                fontSize: '0.82rem',
+                fontWeight: 600,
+              }}>
+                {modalError}
+              </div>
+            )}
+
+            {/* Hình thức */}
+            <div className={styles.modalSection}>
+              <label className={styles.modalLabel}>Hình thức buổi học</label>
+              <div className={styles.typePills}>
+                <button
+                  type="button"
+                  className={`${styles.typePill} ${lessonType === 'makeup' ? styles.typePillActive : ''}`}
+                  onClick={() => handleLessonTypeChange('makeup')}
+                >
+                  Học bù
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.typePill} ${lessonType === 'swap' ? styles.typePillActive : ''}`}
+                  onClick={() => handleLessonTypeChange('swap')}
+                >
+                  Đổi lịch
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.typePill} ${lessonType === 'other' ? styles.typePillActive : ''}`}
+                  onClick={() => handleLessonTypeChange('other')}
+                >
+                  Khác / Tùy chỉnh
+                </button>
+              </div>
+            </div>
+
+            {/* Ngày đổi lịch / bù (tùy chọn) */}
+            {lessonType !== 'other' && (
+              <div className={styles.modalSection}>
+                <label className={styles.modalLabel}>
+                  {lessonType === 'swap' ? 'Đổi lịch với ngày (nếu có)' : 'Học bù cho ngày (nếu có)'}
+                </label>
+                <input
+                  type="date"
+                  className="input"
+                  value={lessonRefDate}
+                  onChange={(e) => handleRefDateChange(e.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box' }}
+                />
+              </div>
+            )}
+
+            {/* Ghi chú chi tiết hiển thị trên lịch */}
+            <div className={styles.modalSection}>
+              <label className={styles.modalLabel}>Ghi chú (Học bù / Đổi lịch với ngày...)</label>
+              <input
+                type="text"
+                className="input"
+                placeholder="VD: Học bù, hoặc Đổi lịch với ngày 29/12/2026"
+                value={lessonNote}
+                onChange={(e) => setLessonNote(e.target.value)}
+                style={{ width: '100%', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            {/* Chọn nhanh môn học */}
+            <div className={styles.modalSection}>
+              <label className={styles.modalLabel}>Chọn nhanh môn lớp CQP22</label>
+              <select
+                className="input"
+                value={SUBJECT_CATALOG.some((s) => s.subject === lessonSubject) ? lessonSubject : ''}
+                onChange={(e) => {
+                  if (e.target.value) applySubjectPreset(e.target.value);
+                }}
+                style={{ width: '100%', boxSizing: 'border-box' }}
+              >
+                <option value="">-- Chọn môn có sẵn hoặc nhập thủ công bên dưới --</option>
+                {SUBJECT_CATALOG.map((s) => (
+                  <option key={s.subject} value={s.subject}>
+                    {s.subject} (GV: {s.teacher} • P.{s.room})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Tên môn học */}
+            <div className={styles.modalSection}>
+              <label className={styles.modalLabel}>Tên môn học *</label>
+              <input
+                type="text"
+                className="input"
+                placeholder="Nhập tên môn học..."
+                value={lessonSubject}
+                onChange={(e) => {
+                  setLessonSubject(e.target.value);
+                  setModalError(null);
+                }}
+                id="modal-lesson-subject"
+                style={{ width: '100%', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            {/* Phòng học & Tiết học */}
+            <div className={styles.fieldRow} style={{ marginBottom: 14 }}>
+              <div>
+                <label className={styles.modalLabel}>Phòng học</label>
+                <input
+                  type="text"
+                  list="cqp22-rooms"
+                  className="input"
+                  placeholder="VD: 801A1"
+                  value={lessonRoom}
+                  onChange={(e) => setLessonRoom(e.target.value)}
+                  id="modal-lesson-room"
+                  style={{ width: '100%', boxSizing: 'border-box' }}
+                />
+                <datalist id="cqp22-rooms">
+                  {UNIQUE_ROOMS.map((r) => (
+                    <option key={r} value={r} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className={styles.modalLabel}>Tiết học (tùy chọn)</label>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="VD: 1-4"
+                  value={lessonPeriods}
+                  onChange={(e) => setLessonPeriods(e.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box' }}
+                />
+              </div>
+            </div>
+
+            {/* Giảng viên */}
+            <div className={styles.modalSection}>
+              <label className={styles.modalLabel}>Giảng viên</label>
+              <input
+                type="text"
+                list="cqp22-teachers"
+                className="input"
+                placeholder="VD: Vũ Hồng Trang"
+                value={lessonTeacher}
+                onChange={(e) => setLessonTeacher(e.target.value)}
+                id="modal-lesson-teacher"
+                style={{ width: '100%', boxSizing: 'border-box' }}
+              />
+              <datalist id="cqp22-teachers">
+                {UNIQUE_TEACHERS.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className={styles.modalActions}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {lessonModal.wasActive && (
+                  <button
+                    type="button"
+                    className={styles.weekResetBtn}
+                    onClick={handleTurnOffFromModal}
+                    disabled={modalSaving}
+                  >
+                    Đặt thành Nghỉ
+                  </button>
+                )}
+                {lessonModal.hasTimetableLesson && form.customLessons?.[`${lessonModal.dateStr}_${lessonModal.session}`] && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleResetSlotToTimetable}
+                    disabled={modalSaving}
+                  >
+                    Về TKB gốc
+                  </button>
+                )}
+              </div>
+
+              <div className={styles.modalActionsRight}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setLessonModal(null)}
+                >
+                  Huỷ
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleSaveLessonModal}
+                  disabled={modalSaving}
+                  id="modal-lesson-save"
+                >
+                  {modalSaving ? 'Đang lưu...' : 'Lưu buổi học'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

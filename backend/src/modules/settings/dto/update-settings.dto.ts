@@ -69,4 +69,8 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsObject()
   weeklySchedules?: Record<string, Record<string, string[]>>;
+
+  @IsOptional()
+  @IsObject()
+  customLessons?: Record<string, any>;
 }

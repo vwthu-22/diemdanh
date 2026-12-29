@@ -1,5 +1,13 @@
 import { Entity, PrimaryGeneratedColumn, Column } from 'typeorm';
 
+export interface CustomLessonInfo {
+  subject: string;
+  room?: string;
+  teacher?: string;
+  periods?: string;
+  note?: string;
+}
+
 @Entity('settings')
 export class Settings {
   @PrimaryGeneratedColumn()
@@ -52,6 +60,10 @@ export class Settings {
   // Key is the Monday date (YYYY-MM-DD) of that week
   @Column({ name: 'weekly_schedules', type: 'simple-json', nullable: true })
   weeklySchedules: Record<string, Record<string, string[]>>;
+
+  // Custom lesson info per date_session: { '2026-12-30_morning': { subject, room, teacher, note } }
+  @Column({ name: 'custom_lessons', type: 'simple-json', nullable: true })
+  customLessons: Record<string, CustomLessonInfo>;
 
   // Ngày bắt đầu tính điểm danh (mặc định 2026-09-15)
   @Column({ name: 'start_date', nullable: true, default: '2026-09-15' })

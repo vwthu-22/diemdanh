@@ -1937,3 +1937,24 @@ export function getTimetableScheduleForWeek(mondayStr: string): Record<string, s
 export function getLessonsForDateAndSession(dateStr: string, session: string): ScheduleLesson[] {
   return SCHEDULE_DATA.filter((l) => l.date === dateStr && l.session === session);
 }
+
+/** Danh sách các môn học trong TKB kèm giảng viên và phòng mặc định */
+export const SUBJECT_CATALOG: Array<{
+  subject: string;
+  teacher: string;
+  room: string;
+  periods: string;
+}> = (() => {
+  const seen = new Map<string, { subject: string; teacher: string; room: string; periods: string }>();
+  for (const lesson of SCHEDULE_DATA) {
+    if (!seen.has(lesson.subject)) {
+      seen.set(lesson.subject, {
+        subject: lesson.subject,
+        teacher: lesson.teacher,
+        room: lesson.room,
+        periods: lesson.periods,
+      });
+    }
+  }
+  return Array.from(seen.values());
+})();

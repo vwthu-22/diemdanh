@@ -91,6 +91,7 @@ export class AttendanceService {
         isScheduled &&
         compareTime(currentTime, s.onTimeEnd) > 0 &&
         compareTime(currentTime, s.lateEnd) <= 0;
+      const customLesson = settings.customLessons?.[`${today}_${s.session}`] || null;
 
       return {
         session: s.session,
@@ -102,6 +103,7 @@ export class AttendanceService {
         start: s.start,
         onTimeEnd: s.onTimeEnd,
         lateEnd: s.lateEnd,
+        customLesson,
       };
     });
 

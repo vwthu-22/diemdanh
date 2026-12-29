@@ -437,8 +437,13 @@ export default function DashboardPage() {
   const buildAbsentReportText = useCallback((session: AttendanceSession): string => {
     const shortDate = `${Number(td)}/${Number(tm)}/${ty.slice(-2)}`;
     const lessons = getLessonsForDateAndSession(date, session);
-    const subjects = Array.from(new Set(lessons.map((l) => l.subject).filter(Boolean)));
-    const teachers = Array.from(new Set(lessons.map((l) => l.teacher).filter(Boolean)));
+    const customLesson = settings?.customLessons?.[`${date}_${session}`];
+    const subjects = customLesson?.subject
+      ? [`${customLesson.subject}${customLesson.note ? ` (${customLesson.note})` : ''}`]
+      : Array.from(new Set(lessons.map((l) => l.subject).filter(Boolean)));
+    const teachers = customLesson?.teacher
+      ? [customLesson.teacher]
+      : Array.from(new Set(lessons.map((l) => l.teacher).filter(Boolean)));
     const classGroup = lessons[0]?.classGroup || 'CQP22';
 
     const excusedList: string[] = [];
@@ -467,7 +472,7 @@ export default function DashboardPage() {
     ];
 
     return lines.join('\n');
-  }, [date, td, tm, ty, rows, getEffectiveSessionStatus]);
+  }, [date, td, tm, ty, rows, getEffectiveSessionStatus, settings]);
 
   const copyToClipboard = async (text: string): Promise<boolean> => {
     try {
