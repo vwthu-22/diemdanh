@@ -46,6 +46,6 @@ async function bootstrap() {
   const port = process.env.PORT || 3001;
   await app.listen(port);
   console.log(`🚀 Backend CQP 22 chạy tại: http://localhost:${port}/api`);
-  console.log(`📚 Admin: ${process.env.ADMIN_USERNAME || 'giaovien'} / ${process.env.ADMIN_PASSWORD || 'cqp22admin'}`);
+  console.log(`📚 Admin: ${process.env.ADMIN_USERNAME || 'giaovien'} / ${process.env.ADMIN_PASSWORD || 'admincqp22'}`);
 }
 bootstrap();

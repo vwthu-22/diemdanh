@@ -523,7 +523,7 @@ export default function SettingsPage() {
   };
 
   const copyCredentials = () => {
-    navigator.clipboard.writeText('ADMIN_USERNAME=giaovien\nADMIN_PASSWORD=cqp22admin');
+    navigator.clipboard.writeText('ADMIN_USERNAME=giaovien\nADMIN_PASSWORD=admincqp22');
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -1059,7 +1059,7 @@ export default function SettingsPage() {
           </p>
           <div className={styles.codeBox}>
             <div>ADMIN_USERNAME=giaovien</div>
-            <div>ADMIN_PASSWORD=cqp22admin</div>
+            <div>ADMIN_PASSWORD=admincqp22</div>
           </div>
           <button
             type="button"

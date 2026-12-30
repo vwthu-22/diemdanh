@@ -8,7 +8,7 @@ export class AuthService {
 
   async login(username: string, password: string) {
     const adminUsername = process.env.ADMIN_USERNAME || 'giaovien';
-    const adminPassword = process.env.ADMIN_PASSWORD || 'cqp22admin';
+    const adminPassword = process.env.ADMIN_PASSWORD || 'admincqp22';
 
     if (username !== adminUsername || password !== adminPassword) {
       throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không đúng');
