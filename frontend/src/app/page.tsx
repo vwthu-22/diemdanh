@@ -118,7 +118,7 @@ export default function StudentPage() {
 
   const fetchMyRecords = useCallback(async () => {
     const deviceId = getOrCreateDeviceId();
-    const today = new Date().toLocaleDateString('en-CA');
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
     try {
       const r = await api.get<AttendanceRecord[]>(`/attendance/my-status?deviceId=${deviceId}&date=${today}`);
       setMyRecords(r.data);
@@ -173,9 +173,43 @@ export default function StudentPage() {
     }
   };
 
+  const getPositionWithFallback = (): Promise<GeolocationPosition> => {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('Trình duyệt không hỗ trợ GPS. Vui lòng dùng Chrome/Safari trên điện thoại!'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        resolve,
+        (err) => {
+          if (err.code === 1) {
+            reject(new Error('Bạn đã chặn quyền truy cập vị trí GPS. Hãy bật quyền Vị trí cho trình duyệt và thử lại!'));
+            return;
+          }
+          // Fallback to standard accuracy when indoors (e.g. Hội trường) or high-accuracy times out
+          navigator.geolocation.getCurrentPosition(
+            resolve,
+            (fallbackErr) => {
+              if (fallbackErr.code === 1) {
+                reject(new Error('Bạn đã chặn quyền truy cập vị trí GPS. Hãy bật quyền Vị trí cho trình duyệt và thử lại!'));
+              } else if (fallbackErr.code === 3) {
+                reject(new Error('Hết thời gian lấy vị trí GPS. Hãy kiểm tra lại định vị trên máy và thử lại!'));
+              } else {
+                reject(new Error('Không lấy được vị trí GPS hiện tại. Hãy bật GPS / Wi-Fi và thử lại!'));
+              }
+            },
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 30000 },
+          );
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+      );
+    });
+  };
+
   const doCheckIn = useCallback(async (session: AttendanceSession) => {
     if (!selectedStudent) {
       setMessage({ text: 'Vui lòng chọn tên của bạn trước!', type: 'error' });
+      setShowPicker(true);
       return;
     }
 
@@ -183,18 +217,7 @@ export default function StudentPage() {
     setMessage(null);
 
     try {
-      // Get GPS position
-      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-        if (!navigator.geolocation) {
-          reject(new Error('Trình duyệt không hỗ trợ GPS. Vui lòng dùng Chrome/Safari trên điện thoại!'));
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true,
-          timeout: 15000,
-          maximumAge: 0,
-        });
-      });
+      const position = await getPositionWithFallback();
 
       const deviceId = getOrCreateDeviceId();
       const r = await api.post('/attendance/checkin', {
@@ -210,10 +233,10 @@ export default function StudentPage() {
       fetchStatus();
       checkDeviceBinding();
     } catch (err: any) {
-      const errMsg =
-        err?.response?.data?.message ||
-        err?.message ||
-        'Có lỗi xảy ra. Vui lòng thử lại!';
+      const rawMsg = err?.response?.data?.message || err?.message;
+      const errMsg = Array.isArray(rawMsg)
+        ? rawMsg.join(', ')
+        : rawMsg || 'Có lỗi xảy ra. Vui lòng thử lại!';
       setMessage({ text: errMsg, type: 'error' });
     } finally {
       setLoading(false);
@@ -222,7 +245,8 @@ export default function StudentPage() {
 
   const checkIn = (session: AttendanceSession) => {
     if (!selectedStudent) {
-      setMessage({ text: 'Vui lòng chọn tên của bạn trước!', type: 'error' });
+      setMessage({ text: 'Vui lòng chọn tên của bạn trước khi bấm điểm danh!', type: 'error' });
+      setShowPicker(true);
       return;
     }
     // Nếu sinh viên đã đăng ký khuôn mặt, yêu cầu quét mặt trước
@@ -505,6 +529,13 @@ export default function StudentPage() {
           }}>{faceMsg}</div>
         )}
 
+        {/* Feedback Message (visible right above check-in cards) */}
+        {message && (
+          <div className={`${styles.message} ${styles[`message-${message.type}`]} fade-in`} role="alert">
+            {message.text}
+          </div>
+        )}
+
         {/* Student Picker Modal */}
         {showPicker && (
           <div className={styles.modalOverlay} onClick={() => setShowPicker(false)}>
@@ -657,7 +688,7 @@ export default function StudentPage() {
                       <button
                         className={`btn btn-primary btn-lg w-full ${styles.checkinBtn}`}
                         onClick={() => checkIn(lesson.session as AttendanceSession)}
-                        disabled={loading || !selectedStudent}
+                        disabled={loading}
                       >
                         {loading ? (
                           <>
@@ -718,7 +749,7 @@ export default function StudentPage() {
                         <button
                           className={`btn btn-primary btn-lg w-full ${styles.checkinBtn}`}
                           onClick={() => checkIn(session.session)}
-                          disabled={loading || !selectedStudent}
+                          disabled={loading}
                         >
                           {loading ? (
                             <>
@@ -778,7 +809,7 @@ export default function StudentPage() {
                         <button
                           className={`btn btn-primary btn-lg w-full ${styles.checkinBtn}`}
                           onClick={() => checkIn(session.session)}
-                          disabled={loading || !selectedStudent}
+                          disabled={loading}
                         >
                           {loading ? (
                             <>
@@ -794,13 +825,6 @@ export default function StudentPage() {
                     </div>
                   );
                 })}
-          </div>
-        )}
-
-        {/* Feedback Message */}
-        {message && (
-          <div className={`${styles.message} ${styles[`message-${message.type}`]} fade-in`}>
-            {message.text}
           </div>
         )}
 

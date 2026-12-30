@@ -18,49 +18,53 @@ export class SettingsService implements OnModuleInit {
    * Đảm bảo bảng settings có đầy đủ tất cả các cột và ít nhất 1 bản ghi cấu hình
    */
   private async ensureSchema() {
-    // 1. Thử migration trên Postgres
-    try {
-      const postgresColumns = [
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "schedule" text`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "start_date" varchar(255) DEFAULT '2026-09-15'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "school_lat" double precision DEFAULT 20.868382`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "school_lng" double precision DEFAULT 105.857279`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "radius_meters" integer DEFAULT 100`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "morning_start" varchar(255) DEFAULT '07:30'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "morning_on_time_end" varchar(255) DEFAULT '07:45'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "morning_late_end" varchar(255) DEFAULT '08:15'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "afternoon_start" varchar(255) DEFAULT '13:00'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "afternoon_on_time_end" varchar(255) DEFAULT '13:15'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "afternoon_late_end" varchar(255) DEFAULT '13:45'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "evening_start" varchar(255) DEFAULT '18:00'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "evening_on_time_end" varchar(255) DEFAULT '18:15'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "evening_late_end" varchar(255) DEFAULT '18:45'`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "weekly_schedules" text`,
-        `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "custom_lessons" text`,
+    if (!process.env.DATABASE_URL) {
+      // SQLite
+      const sqliteColumns = [
+        `ALTER TABLE settings ADD COLUMN schedule text`,
+        `ALTER TABLE settings ADD COLUMN start_date varchar DEFAULT '2026-09-15'`,
+        `ALTER TABLE settings ADD COLUMN evening_start varchar DEFAULT '18:00'`,
+        `ALTER TABLE settings ADD COLUMN evening_on_time_end varchar DEFAULT '18:15'`,
+        `ALTER TABLE settings ADD COLUMN evening_late_end varchar DEFAULT '18:45'`,
+        `ALTER TABLE settings ADD COLUMN weekly_schedules text`,
+        `ALTER TABLE settings ADD COLUMN custom_lessons text`,
       ];
-
-      for (const query of postgresColumns) {
+      for (const query of sqliteColumns) {
         await this.settingsRepo.query(query).catch(() => {});
       }
-
-      // Đảm bảo có bản ghi id = 1
-      await this.settingsRepo.query(`
-        INSERT INTO "settings" ("school_lat", "school_lng", "radius_meters", "morning_start", "morning_on_time_end", "morning_late_end", "afternoon_start", "afternoon_on_time_end", "afternoon_late_end", "evening_start", "evening_on_time_end", "evening_late_end", "start_date", "schedule", "weekly_schedules", "custom_lessons")
-        SELECT 20.868382, 105.857279, 100, '07:30', '07:45', '08:15', '13:00', '13:15', '13:45', '18:00', '18:15', '18:45', '2026-09-15', '${JSON.stringify(DEFAULT_SCHEDULE)}', '{}', '{}'
-        WHERE NOT EXISTS (SELECT 1 FROM "settings");
-      `).catch(() => {});
-    } catch {
-      // 2. Fallback cho SQLite
-      try {
-        await this.settingsRepo.query(`ALTER TABLE settings ADD COLUMN schedule text`).catch(() => {});
-        await this.settingsRepo.query(`ALTER TABLE settings ADD COLUMN start_date varchar DEFAULT '2026-09-15'`).catch(() => {});
-        await this.settingsRepo.query(`ALTER TABLE settings ADD COLUMN evening_start varchar DEFAULT '18:00'`).catch(() => {});
-        await this.settingsRepo.query(`ALTER TABLE settings ADD COLUMN evening_on_time_end varchar DEFAULT '18:15'`).catch(() => {});
-        await this.settingsRepo.query(`ALTER TABLE settings ADD COLUMN evening_late_end varchar DEFAULT '18:45'`).catch(() => {});
-        await this.settingsRepo.query(`ALTER TABLE settings ADD COLUMN weekly_schedules text`).catch(() => {});
-        await this.settingsRepo.query(`ALTER TABLE settings ADD COLUMN custom_lessons text`).catch(() => {});
-      } catch {}
+      return;
     }
+
+    // Postgres
+    const postgresColumns = [
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "schedule" text`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "start_date" varchar(255) DEFAULT '2026-09-15'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "school_lat" double precision DEFAULT 20.868382`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "school_lng" double precision DEFAULT 105.857279`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "radius_meters" integer DEFAULT 100`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "morning_start" varchar(255) DEFAULT '07:30'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "morning_on_time_end" varchar(255) DEFAULT '07:45'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "morning_late_end" varchar(255) DEFAULT '08:15'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "afternoon_start" varchar(255) DEFAULT '13:00'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "afternoon_on_time_end" varchar(255) DEFAULT '13:15'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "afternoon_late_end" varchar(255) DEFAULT '13:45'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "evening_start" varchar(255) DEFAULT '18:00'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "evening_on_time_end" varchar(255) DEFAULT '18:15'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "evening_late_end" varchar(255) DEFAULT '18:45'`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "weekly_schedules" text`,
+      `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "custom_lessons" text`,
+    ];
+
+    for (const query of postgresColumns) {
+      await this.settingsRepo.query(query).catch(() => {});
+    }
+
+    // Đảm bảo có bản ghi id = 1
+    await this.settingsRepo.query(`
+      INSERT INTO "settings" ("school_lat", "school_lng", "radius_meters", "morning_start", "morning_on_time_end", "morning_late_end", "afternoon_start", "afternoon_on_time_end", "afternoon_late_end", "evening_start", "evening_on_time_end", "evening_late_end", "start_date", "schedule", "weekly_schedules", "custom_lessons")
+      SELECT 20.868382, 105.857279, 100, '07:30', '07:45', '08:15', '13:00', '13:15', '13:45', '18:00', '18:15', '18:45', '2026-09-15', '${JSON.stringify(DEFAULT_SCHEDULE)}', '{}', '{}'
+      WHERE NOT EXISTS (SELECT 1 FROM "settings");
+    `).catch(() => {});
   }
 
   async getSettings(): Promise<Settings> {
