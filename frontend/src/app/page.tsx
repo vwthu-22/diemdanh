@@ -418,7 +418,12 @@ export default function StudentPage() {
                       )}
                     </div>
                     <div style={{ fontSize: '0.76rem', color: '#94a3b8', marginTop: 3 }}>
-                      {l.room ? `Phòng ${l.room}` : 'Phòng: Chưa rõ'}{l.teacher ? ` • GV: ${l.teacher}` : ''}
+                      {l.room
+                        ? l.room.toLowerCase().includes('ngoài trời')
+                          ? l.room
+                          : `Phòng ${l.room}`
+                        : 'Phòng: Chưa rõ'}
+                      {l.teacher ? ` • GV: ${l.teacher}` : ''}
                     </div>
                   </div>
                   <span
@@ -619,7 +624,9 @@ export default function StudentPage() {
                         >
                           Ca {lesson.sessionLabel}
                           {lesson.periods ? ` • Tiết ${lesson.periods}` : ''}
-                          {lesson.room ? ` • P.${lesson.room}` : ''}
+                          {lesson.room
+                            ? ` • ${lesson.room.toLowerCase().includes('ngoài trời') ? lesson.room : `P.${lesson.room}`}`
+                            : ''}
                         </div>
                         <div className={styles.sessionLabel} style={{ fontSize: '1.1rem', marginTop: 2 }}>
                           {lesson.subject}

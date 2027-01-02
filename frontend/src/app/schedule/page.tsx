@@ -104,13 +104,16 @@ export default function SchedulePage() {
     [mergedScheduleData, todayStr],
   );
 
-  // Xác định tuần hiện tại dựa trên ngày hôm nay (mặc định Tuần 5)
+  const firstWeekNum = WEEKS_LIST[0]?.week ?? 23;
+  const lastWeekNum = WEEKS_LIST[WEEKS_LIST.length - 1]?.week ?? 24;
+
+  // Xác định tuần hiện tại dựa trên ngày hôm nay (mặc định tuần đầu của kỳ)
   const currentWeekNumber = useMemo(() => {
     const found = WEEKS_LIST.find((w) => todayStr >= w.from && todayStr <= w.to);
-    return found ? found.week : 5;
-  }, [todayStr]);
+    return found ? found.week : firstWeekNum;
+  }, [todayStr, firstWeekNum]);
 
-  const [selectedWeek, setSelectedWeek] = useState<number | 'all'>(5);
+  const [selectedWeek, setSelectedWeek] = useState<number | 'all'>(firstWeekNum);
   const [selectedDay, setSelectedDay] = useState<number | 'all'>('all'); // Filter theo thứ 2..7 hoặc 'all'
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [searchQuery, setSearchQuery] = useState('');
@@ -143,17 +146,19 @@ export default function SchedulePage() {
   // Navigation chuyển nhanh giữa các tuần
   const handlePrevWeek = () => {
     if (selectedWeek === 'all') {
-      setSelectedWeek(20);
-    } else if (selectedWeek > 5) {
-      setSelectedWeek(selectedWeek - 1);
+      setSelectedWeek(lastWeekNum);
+    } else {
+      const idx = WEEKS_LIST.findIndex((w) => w.week === selectedWeek);
+      if (idx > 0) setSelectedWeek(WEEKS_LIST[idx - 1].week);
     }
   };
 
   const handleNextWeek = () => {
     if (selectedWeek === 'all') {
-      setSelectedWeek(5);
-    } else if (selectedWeek < 20) {
-      setSelectedWeek(selectedWeek + 1);
+      setSelectedWeek(firstWeekNum);
+    } else {
+      const idx = WEEKS_LIST.findIndex((w) => w.week === selectedWeek);
+      if (idx >= 0 && idx < WEEKS_LIST.length - 1) setSelectedWeek(WEEKS_LIST[idx + 1].week);
     }
   };
 
@@ -221,7 +226,7 @@ export default function SchedulePage() {
       <header className={styles.header}>
         <div className={styles.headerInfo}>
           <h1 className={styles.title}>Thời Khóa Biểu CQP22</h1>
-          <div className={styles.headerBadge}>Kỳ 1 • Năm học 2026</div>
+          <div className={styles.headerBadge}>Kỳ 2 • Năm học 2026-2027</div>
         </div>
       </header>
 
@@ -264,7 +269,9 @@ export default function SchedulePage() {
                     >
                       {lesson.sessionLabel} • Tiết {lesson.periods}
                     </span>
-                    <span className={styles.todayChipRoom}>P.{lesson.room}</span>
+                    <span className={styles.todayChipRoom}>
+                      {lesson.room.toLowerCase().includes('ngoài trời') ? lesson.room : `P.${lesson.room}`}
+                    </span>
                   </div>
                   <div className={styles.todayChipSubject}>{lesson.subject}</div>
                   <div className={styles.todayChipMeta}>GV: {lesson.teacher}</div>
@@ -282,7 +289,7 @@ export default function SchedulePage() {
             type="button"
             className={styles.weekNavBtn}
             onClick={handlePrevWeek}
-            disabled={selectedWeek === 5}
+            disabled={selectedWeek === firstWeekNum}
             title="Xem tuần trước"
           >
             ← 
@@ -298,7 +305,7 @@ export default function SchedulePage() {
               }}
               id="select-week"
             >
-              <option value="all">Toàn bộ kỳ (Tuần 5 – 20)</option>
+              <option value="all">Toàn bộ kỳ 2 (Tuần {firstWeekNum} – {lastWeekNum})</option>
               {WEEKS_LIST.map((w) => (
                 <option key={w.week} value={w.week}>
                   {w.label}
@@ -317,7 +324,7 @@ export default function SchedulePage() {
             type="button"
             className={styles.weekNavBtn}
             onClick={handleNextWeek}
-            disabled={selectedWeek === 20}
+            disabled={selectedWeek === lastWeekNum}
             title="Xem tuần tiếp theo"
           >
              →
@@ -459,7 +466,7 @@ export default function SchedulePage() {
                                         {l.sessionLabel} • Tiết {l.periods}
                                       </span>
                                       <span className={styles.roomBadge}>
-                                        P.{l.room}
+                                        {l.room.toLowerCase().includes('ngoài trời') ? l.room : `P.${l.room}`}
                                       </span>
                                     </div>
 
@@ -506,7 +513,7 @@ export default function SchedulePage() {
                                         {l.sessionLabel} • Tiết {l.periods}
                                       </span>
                                       <span className={styles.roomBadge}>
-                                        P.{l.room}
+                                        {l.room.toLowerCase().includes('ngoài trời') ? l.room : `P.${l.room}`}
                                       </span>
                                     </div>
 
@@ -594,7 +601,9 @@ export default function SchedulePage() {
                             {l.credits} TC • {l.periodCount} tiết ({l.format})
                           </div>
                         </td>
-                        <td className={styles.roomCell}>P.{l.room}</td>
+                        <td className={styles.roomCell}>
+                          {l.room.toLowerCase().includes('ngoài trời') ? l.room : `P.${l.room}`}
+                        </td>
                         <td>
                           <span
                             className={`${styles.tablePill} ${l.session === 'morning' ? styles.pillMorning : styles.pillAfternoon

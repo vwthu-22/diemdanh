@@ -21,7 +21,7 @@ const SESSION_VI: Record<'morning' | 'afternoon' | 'evening', string> = {
   evening: 'Tối',
 };
 
-const UNIQUE_ROOMS = Array.from(new Set(SUBJECT_CATALOG.map((s) => s.room).concat(['801A1', '802A1', '803A1', '807A1', '808A1'])));
+const UNIQUE_ROOMS = Array.from(new Set(SUBJECT_CATALOG.map((s) => s.room).concat(['702A1', '801A1', '802A1', '803A1', '807A1', 'Ngoài trời'])));
 const UNIQUE_TEACHERS = Array.from(new Set(SUBJECT_CATALOG.map((s) => s.teacher)));
 
 const DAYS = [
